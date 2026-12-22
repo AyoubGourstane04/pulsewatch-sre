@@ -1,0 +1,8 @@
+tmp/
+node_modules/
+*.bundle
+.env*
+*.log
+.kube/
+coverage/
+.DS_Store

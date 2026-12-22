@@ -1,0 +1,531 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Pulsewatch dedicated EKS cluster with private workers and zonal NAT",
+  "Parameters": {
+    "OperatorCidr": {
+      "Type": "String",
+      "Description": "Single operator public IPv4 address with /32 prefix length",
+      "AllowedPattern": "((?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/32"
+    },
+    "AdminRoleArn": {
+      "Type": "String",
+      "Description": "Existing IAM role for kubectl access",
+      "AllowedPattern": "arn:aws:iam::[0-9]{12}:role/[a-zA-Z0-9+=,.@_/-]+"
+    }
+  },
+  "Resources": {
+    "Vpc": {
+      "Type": "AWS::EC2::VPC",
+      "Properties": {
+        "CidrBlock": "10.42.0.0/16",
+        "EnableDnsSupport": true,
+        "EnableDnsHostnames": true
+      }
+    },
+    "Gateway": {
+      "Type": "AWS::EC2::InternetGateway",
+      "Properties": {}
+    },
+    "Attachment": {
+      "Type": "AWS::EC2::VPCGatewayAttachment",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "InternetGatewayId": {
+          "Ref": "Gateway"
+        }
+      }
+    },
+    "PublicRoutes": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        }
+      }
+    },
+    "Internet": {
+      "Type": "AWS::EC2::Route",
+      "DependsOn": "Attachment",
+      "Properties": {
+        "RouteTableId": {
+          "Ref": "PublicRoutes"
+        },
+        "GatewayId": {
+          "Ref": "Gateway"
+        },
+        "DestinationCidrBlock": "0.0.0.0/0"
+      }
+    },
+    "PrivateRoutesA": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        }
+      }
+    },
+    "PublicA": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "CidrBlock": "10.42.0.0/24",
+        "AvailabilityZone": {
+          "Fn::Select": [
+            0,
+            {
+              "Fn::GetAZs": ""
+            }
+          ]
+        },
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {
+            "Key": "kubernetes.io/role/elb",
+            "Value": "1"
+          }
+        ]
+      }
+    },
+    "PublicAAssociation": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "PublicA"
+        },
+        "RouteTableId": {
+          "Ref": "PublicRoutes"
+        }
+      }
+    },
+    "PrivateA": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "CidrBlock": "10.42.10.0/24",
+        "AvailabilityZone": {
+          "Fn::Select": [
+            0,
+            {
+              "Fn::GetAZs": ""
+            }
+          ]
+        },
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {
+            "Key": "kubernetes.io/role/internal-elb",
+            "Value": "1"
+          }
+        ]
+      }
+    },
+    "PrivateAAssociation": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "PrivateA"
+        },
+        "RouteTableId": {
+          "Ref": "PrivateRoutesA"
+        }
+      }
+    },
+    "AddressA": {
+      "Type": "AWS::EC2::EIP",
+      "DependsOn": "Attachment",
+      "Properties": {
+        "Domain": "vpc"
+      }
+    },
+    "NatA": {
+      "Type": "AWS::EC2::NatGateway",
+      "DependsOn": "Attachment",
+      "Properties": {
+        "AllocationId": {
+          "Fn::GetAtt": [
+            "AddressA",
+            "AllocationId"
+          ]
+        },
+        "SubnetId": {
+          "Ref": "PublicA"
+        }
+      }
+    },
+    "OutboundA": {
+      "Type": "AWS::EC2::Route",
+      "Properties": {
+        "RouteTableId": {
+          "Ref": "PrivateRoutesA"
+        },
+        "NatGatewayId": {
+          "Ref": "NatA"
+        },
+        "DestinationCidrBlock": "0.0.0.0/0"
+      }
+    },
+    "PrivateRoutesB": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        }
+      }
+    },
+    "PublicB": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "CidrBlock": "10.42.1.0/24",
+        "AvailabilityZone": {
+          "Fn::Select": [
+            1,
+            {
+              "Fn::GetAZs": ""
+            }
+          ]
+        },
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {
+            "Key": "kubernetes.io/role/elb",
+            "Value": "1"
+          }
+        ]
+      }
+    },
+    "PublicBAssociation": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "PublicB"
+        },
+        "RouteTableId": {
+          "Ref": "PublicRoutes"
+        }
+      }
+    },
+    "PrivateB": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "CidrBlock": "10.42.11.0/24",
+        "AvailabilityZone": {
+          "Fn::Select": [
+            1,
+            {
+              "Fn::GetAZs": ""
+            }
+          ]
+        },
+        "MapPublicIpOnLaunch": false,
+        "Tags": [
+          {
+            "Key": "kubernetes.io/role/internal-elb",
+            "Value": "1"
+          }
+        ]
+      }
+    },
+    "PrivateBAssociation": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "PrivateB"
+        },
+        "RouteTableId": {
+          "Ref": "PrivateRoutesB"
+        }
+      }
+    },
+    "AddressB": {
+      "Type": "AWS::EC2::EIP",
+      "DependsOn": "Attachment",
+      "Properties": {
+        "Domain": "vpc"
+      }
+    },
+    "NatB": {
+      "Type": "AWS::EC2::NatGateway",
+      "DependsOn": "Attachment",
+      "Properties": {
+        "AllocationId": {
+          "Fn::GetAtt": [
+            "AddressB",
+            "AllocationId"
+          ]
+        },
+        "SubnetId": {
+          "Ref": "PublicB"
+        }
+      }
+    },
+    "OutboundB": {
+      "Type": "AWS::EC2::Route",
+      "Properties": {
+        "RouteTableId": {
+          "Ref": "PrivateRoutesB"
+        },
+        "NatGatewayId": {
+          "Ref": "NatB"
+        },
+        "DestinationCidrBlock": "0.0.0.0/0"
+      }
+    },
+    "ControlRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "eks.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/AmazonEKSClusterPolicy"
+          }
+        ]
+      }
+    },
+    "NodeRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ec2.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/AmazonEKSWorkerNodePolicy"
+          },
+          {
+            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/AmazonEC2ContainerRegistryPullOnly"
+          },
+          {
+            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/AmazonEKS_CNI_Policy"
+          }
+        ]
+      }
+    },
+    "Logs": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/aws/eks/${AWS::StackName}/cluster"
+        },
+        "RetentionInDays": 14
+      }
+    },
+    "Cluster": {
+      "Type": "AWS::EKS::Cluster",
+      "DependsOn": "Logs",
+      "Properties": {
+        "Name": {
+          "Ref": "AWS::StackName"
+        },
+        "RoleArn": {
+          "Fn::GetAtt": [
+            "ControlRole",
+            "Arn"
+          ]
+        },
+        "Version": "1.36",
+        "AccessConfig": {
+          "AuthenticationMode": "API",
+          "BootstrapClusterCreatorAdminPermissions": false
+        },
+        "UpgradePolicy": {
+          "SupportType": "STANDARD"
+        },
+        "ResourcesVpcConfig": {
+          "SubnetIds": [
+            {
+              "Ref": "PrivateA"
+            },
+            {
+              "Ref": "PrivateB"
+            }
+          ],
+          "EndpointPrivateAccess": true,
+          "EndpointPublicAccess": true,
+          "PublicAccessCidrs": [
+            {
+              "Ref": "OperatorCidr"
+            }
+          ]
+        },
+        "Logging": {
+          "ClusterLogging": {
+            "EnabledTypes": [
+              {
+                "Type": "api"
+              },
+              {
+                "Type": "audit"
+              },
+              {
+                "Type": "authenticator"
+              },
+              {
+                "Type": "scheduler"
+              },
+              {
+                "Type": "controllerManager"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "Admin": {
+      "Type": "AWS::EKS::AccessEntry",
+      "Properties": {
+        "ClusterName": {
+          "Ref": "Cluster"
+        },
+        "PrincipalArn": {
+          "Ref": "AdminRoleArn"
+        },
+        "Type": "STANDARD",
+        "AccessPolicies": [
+          {
+            "PolicyArn": {
+              "Fn::Sub": "arn:${AWS::Partition}:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+            },
+            "AccessScope": {
+              "Type": "cluster"
+            }
+          }
+        ]
+      }
+    },
+    "Launch": {
+      "Type": "AWS::EC2::LaunchTemplate",
+      "Properties": {
+        "LaunchTemplateData": {
+          "MetadataOptions": {
+            "HttpEndpoint": "enabled",
+            "HttpTokens": "required",
+            "HttpPutResponseHopLimit": 1
+          },
+          "BlockDeviceMappings": [
+            {
+              "DeviceName": "/dev/xvda",
+              "Ebs": {
+                "VolumeType": "gp3",
+                "VolumeSize": 30,
+                "Encrypted": true,
+                "DeleteOnTermination": true
+              }
+            }
+          ]
+        }
+      }
+    },
+    "Workers": {
+      "Type": "AWS::EKS::Nodegroup",
+      "DependsOn": [
+        "Internet",
+        "PublicAAssociation",
+        "PrivateAAssociation",
+        "OutboundA",
+        "PublicBAssociation",
+        "PrivateBAssociation",
+        "OutboundB"
+      ],
+      "Properties": {
+        "ClusterName": {
+          "Ref": "Cluster"
+        },
+        "NodeRole": {
+          "Fn::GetAtt": [
+            "NodeRole",
+            "Arn"
+          ]
+        },
+        "Subnets": [
+          {
+            "Ref": "PrivateA"
+          },
+          {
+            "Ref": "PrivateB"
+          }
+        ],
+        "AmiType": "AL2023_x86_64_STANDARD",
+        "CapacityType": "ON_DEMAND",
+        "InstanceTypes": [
+          "t3.medium",
+          "t3a.medium"
+        ],
+        "ScalingConfig": {
+          "MinSize": 2,
+          "DesiredSize": 2,
+          "MaxSize": 4
+        },
+        "UpdateConfig": {
+          "MaxUnavailable": 1
+        },
+        "LaunchTemplate": {
+          "Id": {
+            "Ref": "Launch"
+          },
+          "Version": {
+            "Fn::GetAtt": [
+              "Launch",
+              "LatestVersionNumber"
+            ]
+          }
+        }
+      }
+    },
+    "Cni": {
+      "Type": "AWS::EKS::Addon",
+      "DependsOn": "Workers",
+      "Properties": {
+        "ClusterName": {
+          "Ref": "Cluster"
+        },
+        "AddonName": "vpc-cni",
+        "ResolveConflicts": "OVERWRITE",
+        "ConfigurationValues": "{\"enableNetworkPolicy\":\"true\"}"
+      }
+    }
+  },
+  "Outputs": {
+    "ClusterName": {
+      "Value": {
+        "Ref": "Cluster"
+      }
+    },
+    "VpcId": {
+      "Value": {
+        "Ref": "Vpc"
+      }
+    }
+  }
+}

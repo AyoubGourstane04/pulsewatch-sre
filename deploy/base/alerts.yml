@@ -1,0 +1,19 @@
+groups:
+  - name: availability
+    rules:
+      - alert: TargetDown
+        expr: pulsewatch_success == 0 and on(job, instance) up{job="pulsewatch"} == 1
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: '{{ $labels.target }} has failed for 30 seconds'
+          action: 'Check target endpoints, DNS and monitor error logs.'
+      - alert: MonitorUnavailable
+        expr: up{job="pulsewatch"} == 0 or absent(up{job="pulsewatch"})
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: 'No successful monitor scrape for 30 seconds'
+          action: 'Check monitor readiness, rollout and scrape connectivity.'
